@@ -131,27 +131,37 @@ async function run() {
   try {
     for (const search of SEARCHES) {
       console.log(`Scanning [${search.tag}] (max ${MAX_AGE_HOURS}h)...`);
-      await page.goto(search.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.goto(search.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await page.waitForTimeout(3000);
 
+      const cardSelector =
+        'article[data-card-type="JobCard"], article[data-testid="job-card"], article';
       const hasCards = await page
-        .waitForSelector('article[data-card-type="JobCard"]', { timeout: 10000 })
+        .waitForSelector(cardSelector, { timeout: 15000 })
         .then(() => true)
         .catch(() => false);
 
       if (!hasCards) {
-        console.log(`No job cards found for [${search.tag}].`);
+        const bodyLen = await page.evaluate(() => document.body.innerText.trim().length);
+        const title = await page.title();
+        console.log(
+          `No job cards found for [${search.tag}]. Title="${title}", bodyTextLength=${bodyLen}`
+        );
         continue;
       }
 
-      const cards = page.locator('article[data-card-type="JobCard"]');
+      const cards = page.locator(cardSelector);
       const count = await cards.count();
+      console.log(`Found ${count} candidate card(s) for [${search.tag}].`);
       let consecutiveNonMatch = 0;
 
       for (let i = 0; i < count; i++) {
         const card = cards.nth(i);
 
-        const dateLocator = card.locator('[data-automation="jobListingDate"]');
-        const postedText = (await dateLocator.textContent())?.trim() || '';
+        const dateLocator = card.locator('[data-automation="jobListingDate"]').first();
+        const postedText =
+          (await dateLocator.textContent().catch(() => ''))?.trim() ||
+          (await card.innerText().catch(() => ''));
 
         if (!isWithinMaxAge(postedText, MAX_AGE_HOURS)) {
           consecutiveNonMatch++;
@@ -161,23 +171,34 @@ async function run() {
 
         consecutiveNonMatch = 0;
 
-        const titleEl = card.locator('[data-automation="jobTitle"]');
-        const title = (await titleEl.textContent())?.trim() || `${search.tag} Role`;
-        const href = (await titleEl.getAttribute('href')) || '';
+        const titleEl = card.locator('[data-automation="jobTitle"], a[href*="/job/"]').first();
+        const title =
+          (await titleEl.textContent().catch(() => ''))?.trim() || `${search.tag} Role`;
+        const href = (await titleEl.getAttribute('href').catch(() => '')) || '';
         const url = href.startsWith('http') ? href : `https://ph.jobstreet.com${href}`;
 
-        const attrId = (await card.getAttribute('data-job-id'))?.trim();
+        const attrId = (await card.getAttribute('data-job-id').catch(() => ''))?.trim();
         const urlMatch = url.match(/(\d{6,})/);
         const jobId = attrId || (urlMatch ? urlMatch[1] : url);
 
         if (!jobId || seenJobs.has(jobId)) continue;
 
         const company =
-          (await card.locator('[data-automation="jobCompany"]').textContent())?.trim() ||
-          'Unknown Company';
+          (
+            await card
+              .locator('[data-automation="jobCompany"]')
+              .first()
+              .textContent()
+              .catch(() => '')
+          )?.trim() || 'Unknown Company';
         const salary =
-          (await card.locator('[data-automation="jobSalary"]').textContent().catch(() => null))?.trim() ||
-          '₱80k+ Monthly (Filtered)';
+          (
+            await card
+              .locator('[data-automation="jobSalary"]')
+              .first()
+              .textContent()
+              .catch(() => '')
+          )?.trim() || '₱80k+ Monthly (Filtered)';
 
         seenJobs.add(jobId);
         newMatches.push({ id: jobId, tag: search.tag, title, company, salary, postedText, url });
