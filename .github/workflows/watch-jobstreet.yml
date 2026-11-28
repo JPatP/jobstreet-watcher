@@ -1,0 +1,44 @@
+name: Watch JobStreet Playwright Jobs
+
+on:
+  schedule:
+    # Runs every 20 mins across waking hours in PHT (UTC+8)
+    - cron: '*/20 0-15,23 * * *'
+  workflow_dispatch: # Lets you click "Run workflow" manually on GitHub to test
+
+permissions:
+  contents: write # Allows committing updated seen-jobs.json
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run watcher
+        env:
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+        run: npx tsx watcher.ts
+
+      - name: Commit updated seen-jobs.json if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add seen-jobs.json || true
+          git diff --staged --quiet || (git commit -m "chore: update seen-jobs.json" && git push)
