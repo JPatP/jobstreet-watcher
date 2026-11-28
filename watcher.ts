@@ -6,6 +6,18 @@ import 'dotenv/config';
 
 const SEEN_FILE = path.join(__dirname, 'seen-jobs.json');
 
+// ============================================================================
+// TEST / PRODUCTION SWITCH (Comment / Uncomment one block)
+// ============================================================================
+// [TEST MODE: up to 2 days ago]
+const MAX_AGE_HOURS = 48; // 2 days = 48 hours
+const MAX_CONSECUTIVE_NON_MATCH = 10;
+
+// [PRODUCTION MODE: under 1 hour]
+// const MAX_AGE_HOURS = 1;
+// const MAX_CONSECUTIVE_NON_MATCH = 3;
+// ============================================================================
+
 const SEARCHES = [
   {
     tag: 'Playwright',
@@ -40,21 +52,36 @@ function saveSeenJobs(seen: Set<string>) {
   fs.writeFileSync(SEEN_FILE, JSON.stringify([...seen], null, 2));
 }
 
-function isUnder1Hour(dateText: string): boolean {
+function isWithinMaxAge(dateText: string, maxHours: number): boolean {
   const clean = dateText.toLowerCase().trim();
   if (!clean) return false;
 
-  if (
-    /\b\d+\s*(h|hr|hrs|hour|hours)\b/.test(clean) ||
-    /\b(day|days|d ago|week|weeks|w ago|month|months|yesterday)\b/.test(clean)
-  ) {
-    return false;
+  if (clean.includes('just')) {
+    return true;
   }
 
-  return (
-    clean.includes('just') ||
-    /\b\d+\s*(m|min|mins|minute|minutes)\b/.test(clean)
-  );
+  const maxMinutes = maxHours * 60;
+
+  // Minutes: e.g. "15m ago", "30 mins ago", "45 minutes ago"
+  const minMatch = clean.match(/\b(\d+)\s*(m|min|mins|minute|minutes)\b/);
+  if (minMatch) {
+    return parseInt(minMatch[1], 10) <= maxMinutes;
+  }
+
+  // Hours: e.g. "1h ago", "6 hrs ago", "18 hours ago"
+  const hourMatch = clean.match(/\b(\d+)\s*(h|hr|hrs|hour|hours)\b/);
+  if (hourMatch) {
+    return parseInt(hourMatch[1], 10) <= maxHours;
+  }
+
+  // Days: e.g. "1d ago", "2d ago", "1 day ago", "2 days ago"
+  const dayMatch = clean.match(/\b(\d+)\s*(d|day|days)\b/);
+  if (dayMatch) {
+    return parseInt(dayMatch[1], 10) * 24 <= maxHours;
+  }
+
+  // Anything in weeks/months/years/yesterday is outside our window
+  return false;
 }
 
 async function sendEmail(jobs: JobMatch[]) {
@@ -65,6 +92,9 @@ async function sendEmail(jobs: JobMatch[]) {
       pass: process.env.EMAIL_PASS,
     },
   });
+
+  const windowLabel =
+    MAX_AGE_HOURS === 1 ? '<1h' : `≤${MAX_AGE_HOURS / 24}d (${MAX_AGE_HOURS}h)`;
 
   const htmlList = jobs
     .map(
@@ -83,8 +113,8 @@ async function sendEmail(jobs: JobMatch[]) {
   await transporter.sendMail({
     from: `"JobStreet Watcher" <${process.env.EMAIL_USER}>`,
     to: process.env.EMAIL_TO,
-    subject: `[JobStreet] ⚡ <1h Fresh Job(s) ≥ ₱80k (Playwright / JLPT N2 / ISTQB)`,
-    html: `<h2>New Matches (&lt; 1h)</h2>${htmlList}`,
+    subject: `[JobStreet] ⚡ ${windowLabel} Fresh Job(s) ≥ ₱80k (Playwright / JLPT N2 / ISTQB)`,
+    html: `<h2>Matches (${windowLabel})</h2>${htmlList}`,
   });
 }
 
@@ -100,7 +130,7 @@ async function run() {
 
   try {
     for (const search of SEARCHES) {
-      console.log(`Scanning [${search.tag}]...`);
+      console.log(`Scanning [${search.tag}] (max ${MAX_AGE_HOURS}h)...`);
       await page.goto(search.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
       const hasCards = await page
@@ -123,9 +153,9 @@ async function run() {
         const dateLocator = card.locator('[data-automation="jobListingDate"]');
         const postedText = (await dateLocator.textContent())?.trim() || '';
 
-        if (!isUnder1Hour(postedText)) {
+        if (!isWithinMaxAge(postedText, MAX_AGE_HOURS)) {
           consecutiveNonMatch++;
-          if (consecutiveNonMatch >= 3) break;
+          if (consecutiveNonMatch >= MAX_CONSECUTIVE_NON_MATCH) break;
           continue;
         }
 
@@ -157,9 +187,11 @@ async function run() {
     if (newMatches.length > 0) {
       await sendEmail(newMatches);
       saveSeenJobs(seenJobs);
-      console.log(`Sent email for ${newMatches.length} new <1h job(s).`);
+      console.log(`Sent email for ${newMatches.length} new job(s) within ${MAX_AGE_HOURS}h.`);
     } else {
-      console.log(`[${new Date().toLocaleTimeString()}] No new <1h jobs found across all searches.`);
+      console.log(
+        `[${new Date().toLocaleTimeString()}] No new jobs within ${MAX_AGE_HOURS}h found across all searches.`
+      );
     }
   } finally {
     await browser.close();
