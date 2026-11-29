@@ -3,7 +3,7 @@ name: Watch JobStreet Playwright Jobs
 on:
   schedule:
     # Runs every 30 mins across waking hours in PHT (UTC+8)
-    - cron: '*/30 0-15,23 * * *'
+    - cron: '7,37 0-15,23 * * *'
   workflow_dispatch: # Lets you click "Run workflow" manually on GitHub to test
 
 permissions:
