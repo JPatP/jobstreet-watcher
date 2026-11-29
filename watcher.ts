@@ -1,8 +1,11 @@
-import { chromium } from 'playwright';
+import { chromium } from 'playwright-extra';
+import StealthPlugin from 'puppeteer-extra-plugin-stealth';
 import nodemailer from 'nodemailer';
 import fs from 'fs';
 import path from 'path';
 import 'dotenv/config';
+
+chromium.use(StealthPlugin());
 
 const SEEN_FILE = path.join(__dirname, 'seen-jobs.json');
 
@@ -10,7 +13,7 @@ const SEEN_FILE = path.join(__dirname, 'seen-jobs.json');
 // TEST / PRODUCTION SWITCH (Comment / Uncomment one block)
 // ============================================================================
 // [TEST MODE: up to 2 days ago]
-const MAX_AGE_HOURS = 48; // 2 days = 48 hours
+const MAX_AGE_HOURS = 48;
 const MAX_CONSECUTIVE_NON_MATCH = 10;
 
 // [PRODUCTION MODE: under 1 hour]
@@ -55,32 +58,19 @@ function saveSeenJobs(seen: Set<string>) {
 function isWithinMaxAge(dateText: string, maxHours: number): boolean {
   const clean = dateText.toLowerCase().trim();
   if (!clean) return false;
-
-  if (clean.includes('just')) {
-    return true;
-  }
+  if (clean.includes('just')) return true;
 
   const maxMinutes = maxHours * 60;
 
-  // Minutes: e.g. "15m ago", "30 mins ago", "45 minutes ago"
   const minMatch = clean.match(/\b(\d+)\s*(m|min|mins|minute|minutes)\b/);
-  if (minMatch) {
-    return parseInt(minMatch[1], 10) <= maxMinutes;
-  }
+  if (minMatch) return parseInt(minMatch[1], 10) <= maxMinutes;
 
-  // Hours: e.g. "1h ago", "6 hrs ago", "18 hours ago"
   const hourMatch = clean.match(/\b(\d+)\s*(h|hr|hrs|hour|hours)\b/);
-  if (hourMatch) {
-    return parseInt(hourMatch[1], 10) <= maxHours;
-  }
+  if (hourMatch) return parseInt(hourMatch[1], 10) <= maxHours;
 
-  // Days: e.g. "1d ago", "2d ago", "1 day ago", "2 days ago"
   const dayMatch = clean.match(/\b(\d+)\s*(d|day|days)\b/);
-  if (dayMatch) {
-    return parseInt(dayMatch[1], 10) * 24 <= maxHours;
-  }
+  if (dayMatch) return parseInt(dayMatch[1], 10) * 24 <= maxHours;
 
-  // Anything in weeks/months/years/yesterday is outside our window
   return false;
 }
 
@@ -122,17 +112,36 @@ async function run() {
   const seenJobs = loadSeenJobs();
   const newMatches: JobMatch[] = [];
 
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({
-    userAgent:
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  const isCI = process.env.CI === 'true';
+  const browser = await chromium.launch({
+    headless: !isCI,
+    args: [
+      '--disable-blink-features=AutomationControlled',
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+    ],
   });
+
+  const context = await browser.newContext({
+    viewport: { width: 1366, height: 768 },
+    locale: 'en-PH',
+    timezoneId: 'Asia/Manila',
+  });
+
+  const page = await context.newPage();
 
   try {
     for (const search of SEARCHES) {
       console.log(`Scanning [${search.tag}] (max ${MAX_AGE_HOURS}h)...`);
       await page.goto(search.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      await page.waitForTimeout(3000);
+
+      // Give Cloudflare JS challenge up to ~15s to auto-resolve if triggered
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const title = await page.title();
+        if (!title.toLowerCase().includes('just a moment')) break;
+        console.log(`Cloudflare check detected for [${search.tag}], waiting... (${attempt + 1}/5)`);
+        await page.waitForTimeout(3000);
+      }
 
       const cardSelector =
         'article[data-card-type="JobCard"], article[data-testid="job-card"], article';
@@ -171,7 +180,9 @@ async function run() {
 
         consecutiveNonMatch = 0;
 
-        const titleEl = card.locator('[data-automation="jobTitle"], a[href*="/job/"]').first();
+        const titleEl = card
+          .locator('[data-automation="jobTitle"], a[data-automation="jobTitle"], h3 a, a[href*="/job/"]')
+          .first();
         const title =
           (await titleEl.textContent().catch(() => ''))?.trim() || `${search.tag} Role`;
         const href = (await titleEl.getAttribute('href').catch(() => '')) || '';
