@@ -13,12 +13,12 @@ const SEEN_FILE = path.join(__dirname, 'seen-jobs.json');
 // TEST / PRODUCTION SWITCH (Comment / Uncomment one block)
 // ============================================================================
 // [TEST MODE: up to 2 days ago]
-const MAX_AGE_HOURS = 48;
-const MAX_CONSECUTIVE_NON_MATCH = 10;
+// const MAX_AGE_HOURS = 48;
+// const MAX_CONSECUTIVE_NON_MATCH = 10;
 
 // [PRODUCTION MODE: under 1 hour]
-// const MAX_AGE_HOURS = 1;
-// const MAX_CONSECUTIVE_NON_MATCH = 3;
+const MAX_AGE_HOURS = 1;
+const MAX_CONSECUTIVE_NON_MATCH = 3;
 // ============================================================================
 
 const SEARCHES = [
