@@ -10,8 +10,14 @@ chromium.use(StealthPlugin());
 const SEEN_FILE = path.join(__dirname, 'seen-jobs.json');
 
 // ============================================================================
-// TEST / PRODUCTION SWITCH (Comment / Uncomment one block)
+// SINGLE SOURCE OF TRUTH CONFIGURATION
 // ============================================================================
+// Change MIN_SALARY here (or set MIN_SALARY in .env / GitHub Variables)
+// and all search URLs, email subjects, and fallback labels update automatically.
+const MIN_SALARY = Number(process.env.MIN_SALARY) || 60000;
+const SALARY_SHORT_LABEL = `₱${Math.round(MIN_SALARY / 1000)}k`; // e.g. 60000 -> "₱60k", 80000 -> "₱80k"
+
+// TEST / PRODUCTION SWITCH (Comment / Uncomment one block)
 // [TEST MODE: up to 2 days ago]
 // const MAX_AGE_HOURS = 48;
 // const MAX_CONSECUTIVE_NON_MATCH = 10;
@@ -21,19 +27,21 @@ const MAX_AGE_HOURS = 1;
 const MAX_CONSECUTIVE_NON_MATCH = 3;
 // ============================================================================
 
+/**
+ * Helper to construct a JobStreet PH search URL using the shared MIN_SALARY.
+ */
+function buildSearchUrl(slug: string): string {
+  const url = new URL(`https://ph.jobstreet.com/${slug}`);
+  url.searchParams.set('salaryrange', `${MIN_SALARY}-`);
+  url.searchParams.set('salarytype', 'monthly');
+  url.searchParams.set('sortmode', 'ListedDate');
+  return url.toString();
+}
+
 const SEARCHES = [
-  {
-    tag: 'Playwright',
-    url: 'https://ph.jobstreet.com/playwright-jobs?salaryrange=80000-&salarytype=monthly&sortmode=ListedDate',
-  },
-  {
-    tag: 'JLPT N2',
-    url: 'https://ph.jobstreet.com/jlpt-n2-jobs?salaryrange=80000-&salarytype=monthly&sortmode=ListedDate',
-  },
-  {
-    tag: 'ISTQB',
-    url: 'https://ph.jobstreet.com/istqb-jobs?salaryrange=80000-&salarytype=monthly&sortmode=ListedDate',
-  },
+  { tag: 'Playwright', url: buildSearchUrl('playwright-jobs') },
+  { tag: 'JLPT N2', url: buildSearchUrl('jlpt-n2-jobs') },
+  { tag: 'ISTQB', url: buildSearchUrl('istqb-jobs') },
 ];
 
 interface JobMatch {
@@ -86,6 +94,8 @@ async function sendEmail(jobs: JobMatch[]) {
   const windowLabel =
     MAX_AGE_HOURS === 1 ? '<1h' : `≤${MAX_AGE_HOURS / 24}d (${MAX_AGE_HOURS}h)`;
 
+  const tagSummary = SEARCHES.map((s) => s.tag).join(' / ');
+
   const htmlList = jobs
     .map(
       (j) => `
@@ -103,8 +113,8 @@ async function sendEmail(jobs: JobMatch[]) {
   await transporter.sendMail({
     from: `"JobStreet Watcher" <${process.env.EMAIL_USER}>`,
     to: process.env.EMAIL_TO,
-    subject: `[JobStreet] ⚡ ${windowLabel} Fresh Job(s) ≥ ₱80k (Playwright / JLPT N2 / ISTQB)`,
-    html: `<h2>Matches (${windowLabel})</h2>${htmlList}`,
+    subject: `[JobStreet] ⚡ ${windowLabel} Fresh Job(s) ≥ ${SALARY_SHORT_LABEL} (${tagSummary})`,
+    html: `<h2>Matches (${windowLabel} • Min ${SALARY_SHORT_LABEL}/mo)</h2>${htmlList}`,
   });
 }
 
@@ -132,7 +142,9 @@ async function run() {
 
   try {
     for (const search of SEARCHES) {
-      console.log(`Scanning [${search.tag}] (max ${MAX_AGE_HOURS}h)...`);
+      console.log(
+        `Scanning [${search.tag}] (min ${SALARY_SHORT_LABEL}, max ${MAX_AGE_HOURS}h)...`
+      );
       await page.goto(search.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
 
       // Give Cloudflare JS challenge up to ~15s to auto-resolve if triggered
@@ -209,7 +221,7 @@ async function run() {
               .first()
               .textContent()
               .catch(() => '')
-          )?.trim() || '₱80k+ Monthly (Filtered)';
+          )?.trim() || `${SALARY_SHORT_LABEL}+ Monthly (Filtered)`;
 
         seenJobs.add(jobId);
         newMatches.push({ id: jobId, tag: search.tag, title, company, salary, postedText, url });
