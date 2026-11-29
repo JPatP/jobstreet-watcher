@@ -34,7 +34,7 @@ jobs:
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
-        run: npx tsx watcher.ts
+        run: xvfb-run --auto-servernum npx tsx watcher.ts
 
       - name: Commit updated seen-jobs.json if changed
         run: |
