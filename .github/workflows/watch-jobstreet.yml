@@ -56,3 +56,21 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add seen-jobs.json || true
           git diff --staged --quiet || (git commit -m "chore: update seen-jobs.json" && git push)
+
+  notify-cancelled:
+    needs: scan
+    if: always() && (needs.scan.result == 'cancelled' || needs.scan.result == 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Email cancellation notice
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.EMAIL_USER }}
+          password: ${{ secrets.EMAIL_PASS }}
+          subject: '[JobStreet] Watcher job did not complete'
+          to: ${{ secrets.EMAIL_TO }}
+          from: JobStreet Watcher <${{ secrets.EMAIL_USER }}>
+          body: 'The JobStreet watcher workflow failed or was cancelled. This can happen when it exceeds its 5-minute execution limit. Check the GitHub Actions run for details.'
